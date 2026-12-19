@@ -325,8 +325,10 @@ impl Encoded {
 
     /// Saves a state value for subsequent replays of this scheme at the current cascade node.
     ///
-    /// Only a winning encoding commits state. Omitting this call on replay preserves the previous
-    /// value; fresh selection starts with no state unless this is called.
+    /// Only the winning encoding commits state. A losing challenger discards its newly trained
+    /// state and leaves any previous winning state intact. This keeps speculative training out
+    /// of the committed plan, even when several chunks challenge the same scheme concurrently.
+    /// A replay that omits this call keeps its state. A fresh winner that omits it clears it.
     pub fn with_state<T: Send + Sync + 'static>(mut self, state: T) -> Self {
         self.state = StateUpdate::Set(Arc::new(state));
         self

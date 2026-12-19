@@ -82,6 +82,7 @@ pub use compressor::Selected;
 pub use compressor::SelectionPolicy;
 pub use compressor::StatefulCompressor;
 pub use compressor::StreamHistory;
+pub use compressor::aligned_chunk_slices;
 pub use compressor::sample_aligned_chunks;
 
 mod trace;

@@ -28,6 +28,7 @@ pub use policy::SchemeSelector;
 pub use policy::Selected;
 pub use policy::SelectionPolicy;
 use rustc_hash::FxHashMap;
+pub use sample::aligned_chunk_slices;
 pub(crate) use sample::estimate_compression_ratio_with_sampling;
 pub use sample::sample_aligned_chunks;
 pub(crate) use sample::sample_slices;
