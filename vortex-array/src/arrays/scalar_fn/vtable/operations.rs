@@ -20,6 +20,7 @@ use crate::dtype::DType;
 use crate::matcher::Matcher;
 use crate::optimizer::ArrayOptimizer;
 use crate::scalar::Scalar;
+use crate::scalar_fn::ScalarFnRef;
 use crate::scalar_fn::VecExecutionArgs;
 
 /// Access to one row of a scalar function. Each input is read through its own child probe.
@@ -41,6 +42,14 @@ impl ScalarFnProbe<'_, '_> {
             .slot(slot)?
             .vortex_expect("ScalarFnArray child slot is present")
             .execute_scalar(self.index, self.ctx)
+    }
+
+    /// Whether the input at `slot` is valid for this row, without reading its value.
+    pub fn is_valid(&mut self, slot: usize) -> VortexResult<bool> {
+        self.state
+            .slot(slot)?
+            .vortex_expect("ScalarFnArray child slot is present")
+            .execute_is_valid(self.index, self.ctx)
     }
 
     /// Read a selected branch, widening its nullability to the result dtype if needed.
@@ -68,19 +77,106 @@ impl ScalarFnProbe<'_, '_> {
         self.execute_inputs(inputs)
     }
 
-    /// Execute function over inputs already read for this row, one per child slot.
-    pub fn execute_inputs(&mut self, inputs: Vec<Scalar>) -> VortexResult<Scalar> {
-        let array = self.state.array();
+    /// Execute `scalar_fn` over scalar inputs already read for this row.
+    pub fn execute_fn(
+        &mut self,
+        scalar_fn: &ScalarFnRef,
+        inputs: Vec<Scalar>,
+    ) -> VortexResult<Scalar> {
         let inputs = inputs
             .into_iter()
             .map(|value| ConstantArray::new(value, 1).into_array())
             .collect();
         let args = VecExecutionArgs::new(inputs, 1);
-        let result = array.scalar_fn().execute(&args, self.ctx)?;
+        let result = scalar_fn.execute(&args, self.ctx)?;
         match result.execute::<Columnar>(self.ctx)? {
             Columnar::Canonical(arr) => arr.into_array().execute_scalar(0, self.ctx),
             Columnar::Constant(constant) => Ok(constant.scalar().clone()),
         }
+    }
+
+    /// Execute function over inputs already read for this row, one per child slot.
+    pub fn execute_inputs(&mut self, inputs: Vec<Scalar>) -> VortexResult<Scalar> {
+        let array = self.state.array();
+        self.execute_fn(array.scalar_fn(), inputs)
+    }
+
+    /// Expand one step of this function over its unexecuted children and probe this row.
+    pub fn probe_expanded(&mut self) -> VortexResult<Scalar> {
+        let array = self.state.array();
+        let args = VecExecutionArgs::new(array.children(), array.len());
+        let expanded = array.scalar_fn().execute(&args, self.ctx)?;
+        expanded.execute_scalar(self.index, self.ctx)
+    }
+
+    /// Expand one step of this function over its unexecuted children and probe whether this row is
+    /// valid.
+    pub fn probe_expanded_is_valid(&mut self) -> VortexResult<bool> {
+        let array = self.state.array();
+        let args = VecExecutionArgs::new(array.children(), array.len());
+        let expanded = array.scalar_fn().execute(&args, self.ctx)?;
+        expanded.probe().execute_is_valid(self.index, self.ctx)
+    }
+}
+
+impl ScalarFn {
+    /// Probe whether row `index` of `state.array()` is valid, without evaluating values when the
+    /// function's [`probe_is_valid`](crate::scalar_fn::ScalarFnVTable::probe_is_valid) avoids them.
+    pub(crate) fn probe_is_valid(
+        state: &mut ProbeState<'_, ScalarFn>,
+        index: usize,
+        ctx: &mut ExecutionCtx,
+    ) -> VortexResult<bool> {
+        let array = state.array();
+        if !array.dtype().is_nullable() {
+            return Ok(true);
+        }
+        if *array.dtype() == DType::Null {
+            return Ok(false);
+        }
+        match state.retained() {
+            Some(ScalarFnProbeState::Rewritten(probe)) => {
+                return probe.execute_is_valid(index, ctx);
+            }
+            Some(ScalarFnProbeState::Direct) => {}
+            retained => {
+                let optimized = array.array().optimize_ctx(ctx)?;
+                if !ArrayRef::ptr_eq(&optimized, array.array()) {
+                    let Some(retained) = retained else {
+                        return optimized.probe().execute_is_valid(index, ctx);
+                    };
+                    let mut probe = optimized.repeated_probe();
+                    let result = probe.execute_is_valid(index, ctx);
+                    *retained = ScalarFnProbeState::Rewritten(probe);
+                    return result;
+                }
+                if let Some(retained) = retained {
+                    *retained = ScalarFnProbeState::Direct;
+                }
+            }
+        }
+
+        // A null columnar operand can decide a strict result before a fallible sibling runs.
+        if array.child_count() > 1
+            && array.scalar_fn().signature().is_strict()
+            && array.iter_children().any(|c| !AnyColumnar::matches(c))
+        {
+            for (slot, child) in array.iter_children().enumerate() {
+                if child.dtype().is_nullable()
+                    && AnyColumnar::matches(child)
+                    && state
+                        .slot(slot)?
+                        .vortex_expect("ScalarFnArray child slot is present")
+                        .execute_is_invalid(index, ctx)?
+                {
+                    return Ok(false);
+                }
+            }
+        }
+
+        array
+            .scalar_fn()
+            .probe_is_valid(&mut ScalarFnProbe { state, index, ctx })
     }
 }
 

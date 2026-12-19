@@ -7,6 +7,7 @@ use vortex_error::vortex_panic;
 use vortex_session::registry::CachedId;
 
 use crate::ArrayRef;
+use crate::RepeatedState;
 use crate::array::Array;
 use crate::array::ArrayId;
 use crate::array::ArrayParts;
@@ -18,6 +19,8 @@ use crate::array::VTable;
 use crate::array::ValidityVTable;
 use crate::array::with_empty_buffers;
 use crate::array_slots;
+use crate::arrays::ScalarFn;
+use crate::arrays::scalar_fn::ScalarFnProbeState;
 use crate::buffer::BufferHandle;
 use crate::dtype::DType;
 use crate::dtype::Nullability;
@@ -107,13 +110,25 @@ impl VTable for ScalarFnValidity {
 }
 
 impl OperationsVTable<ScalarFnValidity> for ScalarFnValidity {
-    type ProbeState = ();
+    type ProbeState = RepeatedState<ScalarFnProbeState>;
 
     fn probe_scalar(
         state: &mut ProbeState<'_, ScalarFnValidity>,
         index: usize,
         ctx: &mut ExecutionCtx,
     ) -> VortexResult<Scalar> {
+        if let Some(child) = state.array().child().as_opt::<ScalarFn>() {
+            let valid = match state.retained() {
+                Some(child_state) => ScalarFn::probe_is_valid(
+                    &mut ProbeState::repeated(child, child_state),
+                    index,
+                    ctx,
+                )?,
+                None => ScalarFn::probe_is_valid(&mut ProbeState::once(child), index, ctx)?,
+            };
+            return Ok(Scalar::bool(valid, Nullability::NonNullable));
+        }
+
         let value = state
             .slot(ValiditySlots::CHILD)?
             .vortex_expect("ScalarFnValidity child slot is present")
