@@ -26,6 +26,8 @@ pub const MAX_CASCADE: usize = 3;
 pub struct CompressorContext {
     /// Whether the array being compressed is a subsample of the array the estimate is for.
     is_sample: bool,
+
+    /// Zero-based position of the current chunk in the input stream.
     chunk_index: u64,
 
     /// Whether we're compressing only to measure a ratio, with the output discarded.
@@ -173,6 +175,7 @@ impl CompressorContext {
         self.chunk_index
     }
 
+    /// Sets the stream position inherited by child compression sites.
     pub(crate) fn with_chunk_index(mut self, index: u64) -> Self {
         self.chunk_index = index;
         self
