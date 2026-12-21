@@ -40,6 +40,9 @@ pub struct CompressorContext {
     /// Whether we're compressing only to measure a ratio, with the output discarded.
     is_trial: bool,
 
+    /// True only for the chunk itself. A child can start a fresh cascade.
+    pub(crate) is_chunk_root: bool,
+
     /// Remaining cascade depth allowed.
     allowed_cascading: usize,
 
@@ -86,6 +89,7 @@ impl CompressorContext {
         Self {
             is_sample: false,
             is_trial: false,
+            is_chunk_root: true,
             allowed_cascading: MAX_CASCADE,
             merged_stats_options: GenerateStatsOptions::default(),
             cascade_history: Vec::new(),
@@ -228,6 +232,7 @@ impl CompressorContext {
             chunk_index: self.chunk_index,
             is_sample: self.is_sample,
             is_trial: self.is_trial,
+            is_chunk_root: false,
             ..Self::new()
         }
     }
@@ -295,6 +300,7 @@ impl CompressorContext {
             is_trial: self.is_trial,
             chunk_index: self.chunk_index,
             initial_states: self.initial_states.clone(),
+            is_chunk_root: false,
             ..Self::new()
         };
         if let Some(node) = self.node() {
@@ -329,6 +335,7 @@ impl CompressorContext {
             .node
             .as_ref()
             .map(|parent| parent.child(id, child_index));
+        self.is_chunk_root = false;
         self.cascade_history.push((id, child_index));
         self
     }

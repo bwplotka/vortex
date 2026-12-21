@@ -214,7 +214,7 @@ impl<'a> SchemeSelector<'a> {
             Some(node) => (node.history(compress_ctx.chunk_index()), node.is_root()),
             None => (
                 NodeHistory::empty(compress_ctx.chunk_index()),
-                compress_ctx.cascade_history().is_empty(),
+                compress_ctx.is_chunk_root,
             ),
         };
         Self {

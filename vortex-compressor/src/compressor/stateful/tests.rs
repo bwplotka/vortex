@@ -770,6 +770,7 @@ fn validity_child_uses_its_selection_policy() -> VortexResult<()> {
     struct KeepBitmap(Arc<AtomicUsize>);
     impl SelectionPolicy for KeepBitmap {
         fn select<'a>(&self, selector: SchemeSelector<'a>) -> VortexResult<Selected<'a>> {
+            assert!(!selector.is_root());
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(selector.unchanged())
         }
