@@ -375,6 +375,7 @@ impl<'a> SchemeSelector<'a> {
         self.estimate_schemes(&candidates)
     }
 
+    /// Estimate all eligible schemes without copying the candidate list.
     fn estimate_all(&mut self) -> VortexResult<Option<Candidate<'a>>> {
         // Lend the existing allocation to the estimator while it updates
         // the selection context. Restore it on both success and error.
@@ -384,6 +385,7 @@ impl<'a> SchemeSelector<'a> {
         result
     }
 
+    /// Select and compress a fresh winner from an eligible subset in cascade order.
     fn estimate_schemes(
         &mut self,
         candidates: &[&'static dyn Scheme],
