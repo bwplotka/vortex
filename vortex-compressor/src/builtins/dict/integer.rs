@@ -62,6 +62,20 @@ impl Scheme for IntDictScheme {
         2
     }
 
+    fn can_encode_directly(
+        &self,
+        _compressor: &crate::CascadingCompressor,
+        data: &ArrayAndStats,
+        _ctx: CompressorContext,
+        exec_ctx: &mut ExecutionCtx,
+    ) -> VortexResult<bool> {
+        let stats = data.integer_stats(exec_ctx);
+        Ok(stats.value_count() != 0
+            && stats
+                .distinct_count()
+                .is_some_and(|n| n <= stats.value_count() / 2))
+    }
+
     fn expected_compression_ratio(
         &self,
         data: &ArrayAndStats,
