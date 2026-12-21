@@ -457,7 +457,7 @@ impl CascadingCompressor {
     /// The main scheme-selection entry point for a single leaf array.
     ///
     /// Filters allowed schemes by [`matches`] and exclusion rules, merges their [`stats_options`]
-    /// into a single [`GenerateStatsOptions`], and picks the winner by estimated compression
+    /// into a single [`GenerateStatsOptions`](crate::stats::GenerateStatsOptions), and picks the winner by estimated compression
     /// ratio.
     ///
     /// The winner's [`encode`] output has its registered children compressed by
@@ -691,7 +691,7 @@ impl CascadingCompressor {
             .map(|(array, _)| array)
     }
 
-    /// Like [`Self::compress_with_scheme`], also returning the scheme's proposed [`StateUpdate`].
+    /// Like `Self::compress_with_scheme`, also returning the scheme's proposed [`StateUpdate`].
     pub(crate) fn compress_with_scheme_state(
         &self,
         scheme: &dyn Scheme,

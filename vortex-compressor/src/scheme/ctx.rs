@@ -222,6 +222,16 @@ impl CompressorContext {
         self.chunk_index
     }
 
+    // Validity starts a separate cascade without reusing the parent selection.
+    pub(crate) fn bitmap_root(&self) -> Self {
+        Self {
+            chunk_index: self.chunk_index,
+            is_sample: self.is_sample,
+            is_trial: self.is_trial,
+            ..Self::new()
+        }
+    }
+
     /// Returns the merged stats generation options for this compression site.
     pub fn merged_stats_options(&self) -> GenerateStatsOptions {
         self.merged_stats_options

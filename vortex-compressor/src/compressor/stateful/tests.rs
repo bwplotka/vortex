@@ -692,3 +692,160 @@ fn later_field_replacements_survive_earlier_replans() -> VortexResult<()> {
     assert_eq!(history.last_winner(), Some(OrderedScheme::B.id()));
     Ok(())
 }
+
+#[derive(Debug)]
+struct SeededDict;
+
+impl Scheme for SeededDict {
+    fn scheme_name(&self) -> &'static str {
+        "test.seeded_dict"
+    }
+    fn matches(&self, array: &Canonical) -> bool {
+        IntDictScheme.matches(array) || matches!(array, Canonical::Bool(_))
+    }
+    fn produced_encodings(&self) -> Vec<ArrayId> {
+        vec![Dict.id()]
+    }
+    fn expected_compression_ratio(
+        &self,
+        _data: &ArrayAndStats,
+        ctx: CompressorContext,
+        _exec_ctx: &mut ExecutionCtx,
+    ) -> CompressionEstimate {
+        match ctx.initial_state::<usize>(self.id()) {
+            Some(_) => CompressionEstimate::Verdict(EstimateVerdict::Ratio(2.0)),
+            None => CompressionEstimate::Verdict(EstimateVerdict::Skip),
+        }
+    }
+    fn encode(
+        &self,
+        data: &ArrayAndStats,
+        ctx: &CompressorContext,
+        _exec_ctx: &mut ExecutionCtx,
+    ) -> VortexResult<Encoded> {
+        let width = *ctx
+            .initial_state::<usize>(self.id())
+            .expect("configured width");
+        let encoded = dict_with_padding(data.array(), width)?;
+        let dict = encoded.as_::<Dict>();
+        Ok(Encoded::new(
+            vec![],
+            vec![
+                Child::new(self, 0, dict.values().clone()),
+                Child::new(self, 1, dict.codes().clone()),
+            ],
+            |children, _| {
+                let [values, codes] = children.kept()?;
+                Ok(DictArray::try_new(codes, values)?.into_array())
+            },
+        ))
+    }
+}
+
+#[test]
+fn independent_seeds_reach_estimation_and_encoding() -> VortexResult<()> {
+    let mut ctx = SESSION.create_execution_ctx();
+    let input = low_cardinality(0);
+    let base = CascadingCompressor::new(vec![&SeededDict]);
+    let a = base.clone().with_initial_state(SeededDict.id(), 12usize);
+    let b = base.clone().with_initial_state(SeededDict.id(), 24usize);
+    for (compressor, width) in [(&a, 12), (&b, 24), (&a, 12)] {
+        let output = compressor.compress(&input, &mut ctx)?;
+        assert_eq!(output.as_::<Dict>().values().len(), width);
+        assert_arrays_eq!(&output, &input, &mut ctx);
+    }
+    assert!(!base.compress(&input, &mut ctx)?.is::<Dict>());
+    Ok(())
+}
+
+#[test]
+fn validity_child_uses_its_selection_policy() -> VortexResult<()> {
+    use vortex_array::arrays::BoolArray;
+
+    use crate::SchemeSelector;
+    use crate::Selected;
+    use crate::SelectionPolicy;
+
+    #[derive(Debug)]
+    struct KeepBitmap(Arc<AtomicUsize>);
+    impl SelectionPolicy for KeepBitmap {
+        fn select<'a>(&self, selector: SchemeSelector<'a>) -> VortexResult<Selected<'a>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(selector.unchanged())
+        }
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let bitmap = BoolArray::from_iter((0..4096).map(|i| i % 2 == 0)).into_array();
+    let child = Child::validity(bitmap.clone())
+        .with_selection_policy(Arc::new(KeepBitmap(Arc::clone(&calls))));
+    let encoded = Encoded::new(vec![child], vec![], |children, _| {
+        let [bitmap] = children.compressed()?;
+        Ok(bitmap)
+    });
+    let mut ctx = SESSION.create_execution_ctx();
+    let compressor = CascadingCompressor::new(vec![&SeededDict]);
+    let output = compressor.compress_encoded(
+        IntDictScheme.id(),
+        encoded,
+        &CompressorContext::new(),
+        &mut ctx,
+    )?;
+    assert_arrays_eq!(output, bitmap, &mut ctx);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn periodic_selection_uses_committed_and_snapshot_positions() -> VortexResult<()> {
+    use std::num::NonZeroU64;
+    static VISITS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    #[derive(Debug)]
+    struct Periodic;
+    impl Scheme for Periodic {
+        fn scheme_name(&self) -> &'static str {
+            "test.periodic_visit"
+        }
+        fn matches(&self, array: &Canonical) -> bool {
+            IntDictScheme.matches(array)
+        }
+        fn produced_encodings(&self) -> Vec<ArrayId> {
+            vec![]
+        }
+        fn reuse_policy(&self) -> SchemeReusePolicy {
+            let mut policy = SchemeReusePolicy::default();
+            policy.evaluate_every = NonZeroU64::new(2);
+            policy
+        }
+        fn expected_compression_ratio(
+            &self,
+            _data: &ArrayAndStats,
+            ctx: CompressorContext,
+            _exec_ctx: &mut ExecutionCtx,
+        ) -> CompressionEstimate {
+            VISITS.lock().push(ctx.chunk_index());
+            CompressionEstimate::Verdict(EstimateVerdict::Skip)
+        }
+        fn encode(
+            &self,
+            _data: &ArrayAndStats,
+            _ctx: &CompressorContext,
+            _exec_ctx: &mut ExecutionCtx,
+        ) -> VortexResult<Encoded> {
+            unreachable!("never wins")
+        }
+    }
+    let mut ctx = SESSION.create_execution_ctx();
+    let input = low_cardinality(0);
+    let mut stream = CascadingCompressor::new(vec![&Periodic])
+        .stateful()
+        .expect("stateful");
+    stream.compress(&input, &mut ctx)?;
+    let snapshot = stream.snapshot();
+    let (_, second) = snapshot.compress(1, &input, &mut ctx)?;
+    let (_, first) = snapshot.compress(0, &input, &mut ctx)?;
+    stream.commit([first, second])?;
+    stream.compress(&input, &mut ctx)?;
+    stream.compress(&input, &mut ctx)?;
+    assert_eq!(*VISITS.lock(), [0, 2, 4]);
+    Ok(())
+}
