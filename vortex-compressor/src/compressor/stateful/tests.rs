@@ -34,6 +34,7 @@ use crate::builtins::IntDictScheme;
 use crate::scheme::Child;
 use crate::scheme::CompressionEstimate;
 use crate::scheme::CompressorContext;
+use crate::scheme::DeferredEstimate;
 use crate::scheme::Encoded;
 use crate::scheme::EstimateVerdict;
 use crate::scheme::Scheme;
@@ -156,6 +157,12 @@ impl Scheme for OrderedScheme {
     ) -> CompressionEstimate {
         if matches!(self, Self::C) {
             LISTED_EVALS.fetch_add(1, Ordering::SeqCst);
+            return CompressionEstimate::Deferred(DeferredEstimate::Callback(Box::new(
+                |_, _, _, _, _| {
+                    LISTED_EVALS.fetch_add(1, Ordering::SeqCst);
+                    Ok(EstimateVerdict::Ratio(2.0))
+                },
+            )));
         }
         CompressionEstimate::Verdict(EstimateVerdict::Ratio(2.0))
     }
