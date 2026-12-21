@@ -16,6 +16,7 @@ use vortex_error::vortex_ensure;
 use super::CascadingCompressor;
 use super::plan::StreamHistory;
 use super::policy::SelectionPolicy;
+use crate::scheme::CompressorContext;
 use crate::scheme::SchemeExt;
 
 /// Upper bound on chunks compressed against one snapshot, independent of worker count.
@@ -78,7 +79,8 @@ impl StatefulCompressor {
     ///
     /// Returns an error if canonicalization or compression fails.
     pub fn compress(&mut self, array: &ArrayRef, ctx: &mut ExecutionCtx) -> VortexResult<ArrayRef> {
-        let output = self.compressor.compress(array, ctx)?;
+        let context = CompressorContext::new().with_chunk_index(self.chunks_committed);
+        let output = self.compressor.compress_with_ctx(array, context, ctx)?;
         self.chunks_committed = self.chunks_committed.saturating_add(1);
         Ok(output)
     }
@@ -212,7 +214,9 @@ impl CompressorSnapshot {
         array: &ArrayRef,
         ctx: &mut ExecutionCtx,
     ) -> VortexResult<(ArrayRef, CompressionUpdate)> {
-        let output = self.compressor.compress(array, ctx)?;
+        let index = self.base_chunk_index.saturating_add(u64::try_from(offset)?);
+        let context = CompressorContext::new().with_chunk_index(index);
+        let output = self.compressor.compress_with_ctx(array, context, ctx)?;
         let update = CompressionUpdate {
             compressor_id: self.compressor_id,
             base_chunk_index: self.base_chunk_index,

@@ -26,6 +26,7 @@ pub const MAX_CASCADE: usize = 3;
 pub struct CompressorContext {
     /// Whether the array being compressed is a subsample of the array the estimate is for.
     is_sample: bool,
+    chunk_index: u64,
 
     /// Whether we're compressing only to measure a ratio, with the output discarded.
     is_trial: bool,
@@ -65,6 +66,7 @@ impl CompressorContext {
     pub(crate) fn new() -> Self {
         Self {
             is_sample: false,
+            chunk_index: 0,
             is_trial: false,
             allowed_cascading: MAX_CASCADE,
             merged_stats_options: GenerateStatsOptions::default(),
@@ -168,7 +170,12 @@ impl CompressorContext {
     /// Deterministic zero-based chunk index within the [`StatefulCompressor`](crate::StatefulCompressor),
     /// or `0` for stateless one-shot compression.
     pub fn chunk_index(&self) -> u64 {
-        0
+        self.chunk_index
+    }
+
+    pub(crate) fn with_chunk_index(mut self, index: u64) -> Self {
+        self.chunk_index = index;
+        self
     }
 
     /// Returns the merged stats generation options for this compression site.
@@ -228,6 +235,7 @@ impl CompressorContext {
     pub(crate) fn fresh_root(&self) -> Self {
         Self {
             is_sample: self.is_sample,
+            chunk_index: self.chunk_index,
             is_trial: self.is_trial,
             initial_states: self.initial_states.clone(),
             ..Self::new()

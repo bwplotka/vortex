@@ -66,9 +66,10 @@ impl CascadingCompressor {
     pub(super) fn compress_bitmap(
         &self,
         bitmap: &ArrayRef,
+        context: CompressorContext,
         exec_ctx: &mut ExecutionCtx,
     ) -> VortexResult<Option<ArrayRef>> {
-        let compressed = self.compress(bitmap, exec_ctx)?;
+        let compressed = self.compress_with_ctx(bitmap, context, exec_ctx)?;
         let must_replace = !self.allow_constant && bitmap.is::<Constant>();
         Ok((must_replace || compressed.nbytes() < bitmap.nbytes()).then_some(compressed))
     }
