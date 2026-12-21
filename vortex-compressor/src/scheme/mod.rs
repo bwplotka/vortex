@@ -177,6 +177,29 @@ pub trait Scheme: AsDynScheme + Debug + Send + Sync {
     /// Whether this scheme can compress the given canonical array.
     fn matches(&self, canonical: &Canonical) -> bool;
 
+    /// Check preconditions for an explicit policy choice without ranking alternatives.
+    ///
+    /// Implement this directly when the scheme can check eligibility independently.
+    /// For compatibility, schemes that gate encoding in their estimator still
+    /// run those checks, including deferred callbacks that may reject the input.
+    /// The default never requests a sample.
+    fn can_encode_directly(
+        &self,
+        compressor: &CascadingCompressor,
+        data: &ArrayAndStats,
+        ctx: CompressorContext,
+        exec_ctx: &mut ExecutionCtx,
+    ) -> VortexResult<bool> {
+        let verdict = match self.expected_compression_ratio(data, ctx.clone(), exec_ctx) {
+            CompressionEstimate::Verdict(verdict) => verdict,
+            CompressionEstimate::Deferred(DeferredEstimate::Sample) => return Ok(true),
+            CompressionEstimate::Deferred(DeferredEstimate::Callback(check)) => {
+                check(compressor, data, None, ctx, exec_ctx)?
+            }
+        };
+        Ok(!matches!(verdict, EstimateVerdict::Skip))
+    }
+
     /// The serialized IDs this scheme itself may write into its compressed output.
     ///
     /// Every declared ID must be permitted for the scheme to be used. Cascaded children are

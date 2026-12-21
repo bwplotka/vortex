@@ -20,10 +20,7 @@ use super::plan::CompressionPlan;
 use super::plan::Decision;
 use super::plan::NodeHistory;
 use super::plan::NodeRecorder;
-use crate::scheme::CompressionEstimate;
 use crate::scheme::CompressorContext;
-use crate::scheme::DeferredEstimate;
-use crate::scheme::EstimateVerdict;
 use crate::scheme::ReplayMode;
 use crate::scheme::Scheme;
 use crate::scheme::SchemeExt;
@@ -259,11 +256,12 @@ impl<'a> SchemeSelector<'a> {
         self.array.dtype()
     }
 
-    /// Attempts to encode directly with `scheme`, skipping ratio estimation and sampling.
+    /// Try one scheme after [`Scheme::can_encode_directly`] checks its preconditions.
+    /// This does not rank competing schemes or compress a sample.
     ///
     /// Set `use_state = true` to expose [`CompressorContext::previous_state`] to the scheme, or
-    /// `false` to train fresh. Returns `Ok(None)` if `scheme` is not eligible, returns
-    /// [`EstimateVerdict::Skip`], or fails to shrink the array (unless it is the default scheme).
+    /// `false` to train fresh. Returns `Ok(None)` if the scheme is ineligible or
+    /// fails to shrink the array (unless it is the default scheme).
     ///
     /// # Errors
     ///
@@ -294,22 +292,12 @@ impl<'a> SchemeSelector<'a> {
             .with_skip_initial_for(skip_initial_for)
             .for_attempt(attempt_node.clone(), replay_mode);
 
-        let usable =
-            match scheme.expected_compression_ratio(&data, attempt_ctx.clone(), self.exec_ctx) {
-                CompressionEstimate::Verdict(EstimateVerdict::Skip) => false,
-                CompressionEstimate::Verdict(_)
-                | CompressionEstimate::Deferred(DeferredEstimate::Sample) => true,
-                CompressionEstimate::Deferred(DeferredEstimate::Callback(callback)) => !matches!(
-                    callback(
-                        self.compressor,
-                        &data,
-                        None,
-                        attempt_ctx.clone(),
-                        self.exec_ctx
-                    )?,
-                    EstimateVerdict::Skip
-                ),
-            };
+        let usable = scheme.can_encode_directly(
+            self.compressor,
+            &data,
+            attempt_ctx.clone(),
+            self.exec_ctx,
+        )?;
         if let Some(nc) = data.cached_null_count() {
             self.cached_null_count = Some(nc);
         }

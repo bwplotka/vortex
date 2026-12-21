@@ -58,6 +58,9 @@ static COMPETITOR_EVALS: AtomicUsize = AtomicUsize::new(0);
 /// Counts fresh evaluations of [`PeriodicSchemeD`].
 static PERIODIC_EVALS: AtomicUsize = AtomicUsize::new(0);
 
+/// Counts estimates of a listed scheme, independently of unlisted competitors.
+static LISTED_EVALS: AtomicUsize = AtomicUsize::new(0);
+
 /// Returns 4,096 `i64` values with 8 distinct values, starting at `seed`.
 fn low_cardinality(seed: i64) -> ArrayRef {
     let values: Buffer<i64> = (0..4096i64).map(|i| seed + (i * 7) % 8).collect();
@@ -156,12 +159,25 @@ impl Scheme for OrderedScheme {
         vec![Dict.id()]
     }
 
+    fn can_encode_directly(
+        &self,
+        _compressor: &CascadingCompressor,
+        _data: &ArrayAndStats,
+        _ctx: CompressorContext,
+        _exec_ctx: &mut ExecutionCtx,
+    ) -> VortexResult<bool> {
+        Ok(true)
+    }
+
     fn expected_compression_ratio(
         &self,
         _data: &ArrayAndStats,
         _compress_ctx: CompressorContext,
         _exec_ctx: &mut ExecutionCtx,
     ) -> CompressionEstimate {
+        if matches!(self, Self::C) {
+            LISTED_EVALS.fetch_add(1, Ordering::SeqCst);
+        }
         CompressionEstimate::Verdict(EstimateVerdict::Ratio(2.0))
     }
 
@@ -405,6 +421,7 @@ fn only_explicit_opt_out_disables_child_state() {
 #[test]
 fn ordered_policy_tries_a_b_c_in_order_with_independent_scheme_state() -> VortexResult<()> {
     let _lock = LOCK.lock();
+    LISTED_EVALS.store(0, Ordering::SeqCst);
     COMPETITOR_EVALS.store(0, Ordering::SeqCst);
 
     let policy = Arc::new(OrderedPolicy::new([
@@ -439,6 +456,7 @@ fn ordered_policy_tries_a_b_c_in_order_with_independent_scheme_state() -> Vortex
 
     // CountingCompetitor was never estimated because OrderedPolicy never falls back to estimation.
     assert_eq!(COMPETITOR_EVALS.load(Ordering::SeqCst), 0);
+    assert_eq!(LISTED_EVALS.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
