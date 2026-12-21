@@ -195,7 +195,7 @@ impl<'a> SchemeSelector<'a> {
     ) -> Self {
         let eligible_ids = eligible_schemes.iter().map(|s| s.id()).collect();
         let history = NodeHistory::empty(compress_ctx.chunk_index());
-        let is_root = compress_ctx.cascade_history().is_empty();
+        let is_root = compress_ctx.is_chunk_root;
         Self {
             scope: PhantomData,
             compressor,

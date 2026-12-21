@@ -33,6 +33,9 @@ pub struct CompressorContext {
     /// Whether we're compressing only to measure a ratio, with the output discarded.
     is_trial: bool,
 
+    /// True only for the chunk itself. A child can start a fresh cascade.
+    pub(crate) is_chunk_root: bool,
+
     /// Remaining cascade depth allowed.
     allowed_cascading: usize,
 
@@ -70,6 +73,7 @@ impl CompressorContext {
             is_sample: false,
             chunk_index: 0,
             is_trial: false,
+            is_chunk_root: true,
             allowed_cascading: MAX_CASCADE,
             merged_stats_options: GenerateStatsOptions::default(),
             cascade_history: Vec::new(),
@@ -241,6 +245,7 @@ impl CompressorContext {
             chunk_index: self.chunk_index,
             is_trial: self.is_trial,
             initial_states: self.initial_states.clone(),
+            is_chunk_root: false,
             ..Self::new()
         }
     }
@@ -257,6 +262,7 @@ impl CompressorContext {
             .vortex_expect("cannot descend: cascade depth exhausted");
         self.skip_initial_for = None;
         self.selection_policy = None;
+        self.is_chunk_root = false;
         self.cascade_history.push((id, child_index));
         self
     }
