@@ -88,7 +88,7 @@ fn dict_with_padding(array: &ArrayRef, width: usize) -> VortexResult<ArrayRef> {
 
 /// Returns the first value of an `i64` array as a tag (`seed / 8`).
 fn tag_of(data: &ArrayAndStats) -> Option<i64> {
-    let prim = data.array().as_opt::<vortex_array::arrays::Primitive>()?;
+    let prim = data.array().as_opt::<Primitive>()?;
     prim.as_slice::<i64>().first().map(|v| v / 8)
 }
 
