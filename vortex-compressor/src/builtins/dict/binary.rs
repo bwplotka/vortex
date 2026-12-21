@@ -61,6 +61,23 @@ impl Scheme for BinaryDictScheme {
         }]
     }
 
+    // Direct selection builds the dictionary once. The normal estimator
+    // can build an entire trial dictionary before encoding begins.
+    fn can_encode_directly(
+        &self,
+        _compressor: &crate::CascadingCompressor,
+        data: &ArrayAndStats,
+        _ctx: CompressorContext,
+        exec_ctx: &mut ExecutionCtx,
+    ) -> VortexResult<bool> {
+        let array = data.array_as_varbinview();
+        Ok(array
+            .validity()?
+            .execute_mask(array.len(), exec_ctx)?
+            .true_count()
+            != 0)
+    }
+
     fn expected_compression_ratio(
         &self,
         _data: &ArrayAndStats,
