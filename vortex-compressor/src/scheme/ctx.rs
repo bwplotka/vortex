@@ -222,7 +222,7 @@ impl CompressorContext {
         self.chunk_index
     }
 
-    // Validity starts a separate cascade without reusing the parent selection.
+    /// Validity starts a separate cascade without reusing the parent selection.
     pub(crate) fn bitmap_root(&self) -> Self {
         Self {
             chunk_index: self.chunk_index,
