@@ -182,6 +182,10 @@ pub trait Scheme: AsDynScheme + Debug + Send + Sync {
     /// For compatibility, schemes that gate encoding in their estimator still
     /// run those checks, including deferred callbacks that may reject the input.
     /// The default never requests a sample.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the input cannot be checked for this encoding.
     fn can_encode_directly(
         &self,
         compressor: &CascadingCompressor,
