@@ -170,7 +170,7 @@ impl Scheme for OrderedScheme {
         let reject = match self {
             Self::A => tag == 1 || tag == 2,
             Self::B => tag == 2,
-            Self::C => false,
+            Self::C => tag == 3,
         };
         if reject {
             return Ok(Encoded::leaf(data.array().clone()));
@@ -275,6 +275,30 @@ fn only_explicit_opt_out_disables_child_state() {
     let compressor = CascadingCompressor::new(vec![&IntDictScheme])
         .with_selection_policy(Arc::new(FreshSelectionPolicy));
     assert!(compressor.stateful().is_some());
+}
+
+#[test]
+fn ordered_fallback_estimates_only_unlisted_schemes() -> VortexResult<()> {
+    let _lock = LOCK.lock();
+    let mut ctx = SESSION.create_execution_ctx();
+    // C declines tag 3. A accepts it, but only participates in fallback.
+    let input = low_cardinality(3 * 8);
+    for fallback in [false, true] {
+        LISTED_EVALS.store(0, Ordering::SeqCst);
+        let policy = OrderedPolicy::new([OrderedScheme::C.id()]).with_fallback_estimate(fallback);
+        let compressor = CascadingCompressor::new(vec![&OrderedScheme::C, &OrderedScheme::A])
+            .with_selection_policy(Arc::new(policy));
+        let mut stateful = compressor.stateful().expect("OrderedPolicy is stateful");
+        let output = stateful.compress(&input, &mut ctx)?;
+        assert_arrays_eq!(output, input, &mut ctx);
+        if fallback {
+            assert_eq!(output.as_::<Dict>().values().len(), 10);
+        } else {
+            assert!(output.is::<Primitive>());
+        }
+        assert_eq!(LISTED_EVALS.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
 }
 
 #[test]
