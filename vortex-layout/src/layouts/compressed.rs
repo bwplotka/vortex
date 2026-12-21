@@ -207,11 +207,10 @@ impl CompressingStrategy {
         self
     }
 
-    /// Configures whether the strategy creates a stateful per-column compressor via
-    /// [`CompressorPlugin::stateful`] when supported by the compressor.
+    /// Reserve the per-column stateful compression setting for writer integration.
     ///
-    /// Defaults to `true`. Pass `false` to compress every chunk independently via
-    /// [`CompressorPlugin::compress_chunk`].
+    /// Defaults to `true`. The writer currently calls [`CompressorPlugin::compress_chunk`]
+    /// independently for every chunk. This flag changes neither scheduling nor plugin calls.
     pub fn with_stateful(mut self, stateful: bool) -> Self {
         self.stateful = stateful;
         self

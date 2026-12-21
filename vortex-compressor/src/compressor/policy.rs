@@ -3,6 +3,7 @@
 
 //! Pluggable scheme selection policies and built-in implementations.
 
+use std::cell::OnceCell;
 use std::fmt::Debug;
 use std::marker::PhantomData;
 
@@ -163,7 +164,7 @@ pub struct SchemeSelector<'a> {
     /// Eligible schemes matching the canonical array and exclusion rules.
     eligible_schemes: Vec<&'static dyn Scheme>,
     /// Cached [`SchemeId`]s corresponding 1:1 with `eligible_schemes`.
-    eligible_ids: Vec<SchemeId>,
+    eligible_ids: OnceCell<Vec<SchemeId>>,
     /// Optional default scheme that is accepted even when not strictly smaller.
     default_scheme: Option<&'static dyn Scheme>,
     /// Canonical input array.
@@ -193,14 +194,13 @@ impl<'a> SchemeSelector<'a> {
         compress_ctx: CompressorContext,
         exec_ctx: &'a mut ExecutionCtx,
     ) -> Self {
-        let eligible_ids = eligible_schemes.iter().map(|s| s.id()).collect();
         let history = NodeHistory::empty(compress_ctx.chunk_index());
         let is_root = compress_ctx.is_chunk_root;
         Self {
             scope: PhantomData,
             compressor,
             eligible_schemes,
-            eligible_ids,
+            eligible_ids: OnceCell::new(),
             default_scheme,
             array,
             before_nbytes,
@@ -214,7 +214,8 @@ impl<'a> SchemeSelector<'a> {
 
     /// Returns the IDs of all schemes eligible at this node.
     pub fn eligible(&self) -> &[SchemeId] {
-        &self.eligible_ids
+        self.eligible_ids
+            .get_or_init(|| self.eligible_schemes.iter().map(|s| s.id()).collect())
     }
 
     /// Returns the eligible scheme references (e.g. to inspect [`Scheme::reuse_policy`]).
@@ -328,6 +329,22 @@ impl<'a> SchemeSelector<'a> {
             .copied()
             .filter(|s| schemes.contains(&s.id()))
             .collect();
+        self.estimate_schemes(&candidates)
+    }
+
+    fn estimate_all(&mut self) -> VortexResult<Option<Candidate<'a>>> {
+        // Lend the existing allocation to the estimator while it updates
+        // the selection context. Restore it on both success and error.
+        let eligible = std::mem::take(&mut self.eligible_schemes);
+        let result = self.estimate_schemes(&eligible);
+        self.eligible_schemes = eligible;
+        result
+    }
+
+    fn estimate_schemes(
+        &mut self,
+        candidates: &[&'static dyn Scheme],
+    ) -> VortexResult<Option<Candidate<'a>>> {
         if candidates.is_empty() {
             return Ok(None);
         }
@@ -346,7 +363,7 @@ impl<'a> SchemeSelector<'a> {
             .with_selection_policy(None);
 
         let selected = self.compressor.choose_best_scheme_with_output(
-            &candidates,
+            candidates,
             &data,
             attempt_ctx.clone(),
             self.exec_ctx,
@@ -476,10 +493,16 @@ impl SelectionPolicy for PlanReusePolicy {
     fn select<'a>(&self, mut sel: SchemeSelector<'a>) -> VortexResult<Selected<'a>> {
         let chunk_index = sel.history().chunk_index();
 
+        // Every cadence is due on the first chunk, before there is a winner.
+        if chunk_index == 0 && sel.history().last_winner().is_none() {
+            return FreshSelectionPolicy.select(sel);
+        }
+
         let mut periodic_due = false;
-        let fresh_candidates: Vec<SchemeId> = sel
+        let fresh_candidates: Vec<&'static dyn Scheme> = sel
             .eligible_schemes()
             .iter()
+            .copied()
             .filter_map(|scheme| {
                 let every = scheme.reuse_policy().evaluate_every;
                 match every {
@@ -487,9 +510,9 @@ impl SelectionPolicy for PlanReusePolicy {
                         if chunk_index > 0 {
                             periodic_due = true;
                         }
-                        scheme.id()
+                        scheme
                     }),
-                    None => Some(scheme.id()),
+                    None => Some(scheme),
                 }
             })
             .collect();
@@ -514,7 +537,7 @@ impl SelectionPolicy for PlanReusePolicy {
                     return Ok(sel.accept(replayed));
                 }
 
-                if let Some(fresh) = sel.estimate_and_compress(&fresh_candidates)? {
+                if let Some(fresh) = sel.estimate_schemes(&fresh_candidates)? {
                     return Ok(if fresh.nbytes() < replayed.nbytes() {
                         sel.accept(fresh)
                     } else {
@@ -525,7 +548,7 @@ impl SelectionPolicy for PlanReusePolicy {
             }
         }
 
-        match sel.estimate_and_compress(&fresh_candidates)? {
+        match sel.estimate_schemes(&fresh_candidates)? {
             Some(best) => Ok(sel.accept(best)),
             None => Ok(sel.unchanged()),
         }
@@ -538,8 +561,7 @@ pub struct FreshSelectionPolicy;
 
 impl SelectionPolicy for FreshSelectionPolicy {
     fn select<'a>(&self, mut sel: SchemeSelector<'a>) -> VortexResult<Selected<'a>> {
-        let all: Vec<SchemeId> = sel.eligible().to_vec();
-        match sel.estimate_and_compress(&all)? {
+        match sel.estimate_all()? {
             Some(best) => Ok(sel.accept(best)),
             None => Ok(sel.unchanged()),
         }

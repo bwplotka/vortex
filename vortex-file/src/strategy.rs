@@ -354,10 +354,11 @@ impl WriteStrategyBuilder {
         self
     }
 
-    /// Configure how chunks of a column reuse earlier compression decisions and scheme state.
+    /// Configure BtrBlocks plan selection and reserve the writer's per-column reuse setting.
     ///
-    /// By default each column uses [`PlanReuseOptions::default`]. Pass `None` to select schemes
-    /// independently for each chunk (for both BtrBlocks and opaque compressor plugins).
+    /// The current writer schedules chunks independently and never calls
+    /// [`CompressorPlugin::stateful`]. The reserved setting has no effect on
+    /// scheduling or plugin invocation, including for opaque compressors.
     pub fn with_plan_reuse(mut self, options: Option<PlanReuseOptions>) -> Self {
         self.plan_reuse = match options {
             Some(options) => PlanReuseOverride::Policy(Arc::new(PlanReusePolicy::new(options))),
